@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hmac
 import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 import sqlite3
 from contextlib import asynccontextmanager, closing, contextmanager
@@ -343,22 +344,57 @@ def ingest_major_cities(
     """Ingest forecast snapshots for the curated global major-city catalog."""
     catalog = _global_city_catalog()
     provider = OpenMeteoClient()
+    results: dict[str, dict[str, Any]] = {}
+    # Bound concurrent provider requests; writes remain serialized through SQLite.
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        futures = {
+            executor.submit(provider.fetch_hourly_forecast, city, forecast_days): city
+            for city in catalog
+        }
+        fetched: dict[str, list[Any]] = {}
+        for future in as_completed(futures):
+            city = futures[future]
+            try:
+                fetched[city.name] = future.result()
+            except Exception as exc:
+                results[city.name] = {
+                    "name": city.name, "fetched": 0, "persisted": 0, "error": str(exc)
+                }
+
+    persisted_total = 0
+    fetched_total = 0
     with WeatherStore(database_path()) as store:
-        report = ForecastIngestor(provider, store).ingest(catalog, forecast_days)
+        for city in catalog:
+            forecasts = fetched.get(city.name)
+            if forecasts is None:
+                continue
+            fetched_total += len(forecasts)
+            try:
+                persisted = store.save_forecasts(forecasts)
+                persisted_total += persisted
+                results[city.name] = {
+                    "name": city.name, "fetched": len(forecasts),
+                    "persisted": persisted, "error": None
+                }
+            except Exception as exc:
+                results[city.name] = {
+                    "name": city.name, "fetched": len(forecasts),
+                    "persisted": 0, "error": str(exc)
+                }
+    location_results = [results[city.name] for city in catalog]
     return {
-        "source": report.source,
+        "source": "open-meteo",
         "catalog_size": len(catalog),
-        "started_at": report.started_at,
-        "completed_at": report.completed_at,
-        "fetched_total": report.fetched_total,
-        "persisted_total": report.persisted_total,
-        "failed_locations": report.failed_locations,
-        "locations": [
-            {"name": item.location_name, "fetched": item.fetched,
-             "persisted": item.persisted, "error": item.error}
-            for item in report.locations
-        ],
+        "started_at": None,
+        "completed_at": datetime.now(timezone.utc),
+        "fetched_total": fetched_total,
+        "persisted_total": persisted_total,
+        "failed_locations": [item["name"] for item in location_results if item["error"]],
+        "locations": location_results,
     }
+
+
+
 
 
 @app.get("/", include_in_schema=False)

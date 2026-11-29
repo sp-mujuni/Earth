@@ -251,3 +251,41 @@ frontend. API endpoints and deployment guidance are documented in
 [docs/WEB_PLATFORM.md](docs/WEB_PLATFORM.md). The dashboard displays stored provider
 data and explicitly distinguishes forecasts, measured observations, and synthetic
 historical simulations.
+
+
+## Global weather and comfort-planning scenarios
+
+EARTH now includes a curated starter catalog of major cities across Africa, Europe,
+the Americas, Asia and Oceania in `config/global_major_cities.json`. It is a
+geographic sampling network, not exhaustive coverage of every city or rural area.
+
+The global comparison endpoints are:
+
+- `GET /api/v1/global-cities` — city catalog with the latest stored provider forecast.
+- `GET /api/v1/comfort-scenarios` — the same city data with a side-by-side
+  counterfactual comfort-planning scenario.
+- `POST /api/v1/ingest/major-cities` — secured forecast ingestion for the catalog.
+  It requires `EARTH_INGEST_TOKEN` in the request header
+  `X-Earth-Ingest-Token`.
+
+The Next.js dashboard adds **Global comfort scenarios**, where each city shows
+its latest available provider forecast alongside target planning values and
+adaptation recommendations.
+
+**Scientific and data-integrity boundary:** the current Open-Meteo integration
+provides forecast model output, not verified live station observations. The UI
+labels it accordingly. A true observed-current-weather layer needs station
+observations from meteorological services with timestamps, quality flags and
+source provenance. Cities without recent forecasts remain explicitly marked as
+awaiting ingestion; no synthetic data is substituted.
+
+The initial planning envelope (18–26 °C, wind at or below 30 km/h, relative
+humidity 30–60%) is a configurable screening assumption, not a universal
+medical or human-comfort standard. Actual thermal comfort depends on radiant
+heat, shade, clothing, activity, acclimatization and individual vulnerability.
+Rainfall is not removed from the scenario. Heavy rain is addressed through
+flood-risk monitoring, drainage, retention and catchment adaptation. Wind and
+regional weather are not presented as controllable.
+
+See [docs/GLOBAL_COMFORT_SCENARIOS.md](docs/GLOBAL_COMFORT_SCENARIOS.md) for
+the scenario semantics, API details and scientific roadmap.

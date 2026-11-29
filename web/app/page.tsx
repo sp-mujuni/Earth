@@ -43,7 +43,8 @@ export default function Home() {
  useEffect(()=>{setClock(new Date());void refresh();const p=window.setInterval(()=>void refresh(),60000);const t=window.setInterval(()=>setClock(new Date()),1000);return()=>{window.clearInterval(p);window.clearInterval(t);};},[refresh]);
  useEffect(()=>{let cancelled=false;api.forecast(selected,72).then(d=>{if(!cancelled)setForecast(d);}).catch(()=>{if(!cancelled)setForecast([]);});return()=>{cancelled=true;};},[selected,overview?.forecast_points]);
  const loadGlobal=useCallback(async()=>{setGlobalLoading(true);setGlobalError("");try{setGlobalData(await globalWeather());}catch(e){setGlobalError(e instanceof Error?e.message:"Unable to load global city scenarios");}finally{setGlobalLoading(false);}},[]);
- useEffect(()=>{void loadGlobal();},[loadGlobal]);\n const chart=useMemo(()=>forecast.map(p=>({time:new Date(p.valid_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",timeZone:"UTC"}),temperature:p.temperature_c,rain:p.precipitation_mm})),[forecast]);
+ useEffect(()=>{void loadGlobal();},[loadGlobal]);
+ const chart=useMemo(()=>forecast.map(p=>({time:new Date(p.valid_at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",timeZone:"UTC"}),temperature:p.temperature_c,rain:p.precipitation_mm})),[forecast]);
  const places=locations.length?locations:fallback;
  const filtered=places.filter(p=>p.name.toLowerCase().includes(search.toLowerCase()));
  const current=forecast[0];

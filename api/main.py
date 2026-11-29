@@ -342,6 +342,7 @@ def ingest_major_cities(
     forecast_days: int = Query(default=3, ge=1, le=16),
 ) -> dict[str, Any]:
     """Ingest forecast snapshots for the curated global major-city catalog."""
+    started_at = datetime.now(timezone.utc)
     catalog = _global_city_catalog()
     provider = OpenMeteoClient()
     results: dict[str, dict[str, Any]] = {}
@@ -385,7 +386,7 @@ def ingest_major_cities(
     return {
         "source": "open-meteo",
         "catalog_size": len(catalog),
-        "started_at": None,
+        "started_at": started_at,
         "completed_at": datetime.now(timezone.utc),
         "fetched_total": fetched_total,
         "persisted_total": persisted_total,

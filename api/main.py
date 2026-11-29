@@ -294,18 +294,16 @@ def _latest_city_forecasts() -> dict[tuple[str, float, float], dict[str, Any]]:
 def global_cities() -> dict[str, Any]:
     """Return the curated city catalog and its latest stored forecast snapshots."""
     catalog = _global_city_catalog()
+    catalog_path = Path(__file__).resolve().parents[1] / "config" / "global_major_cities.json"
+    catalog_rows = json.loads(catalog_path.read_text(encoding="utf-8"))
+    countries = {item["name"]: item.get("country") for item in catalog_rows}
     latest = _latest_city_forecasts()
     items = []
     for city in catalog:
         record = latest.get((city.name, city.latitude, city.longitude))
         items.append({
             "city": city.name,
-            "country": next(
-                (item.get("country") for item in json.loads(
-                    (Path(__file__).resolve().parents[1] / "config" / "global_major_cities.json").read_text(encoding="utf-8")
-                ) if item["name"] == city.name),
-                None,
-            ),
+            "country": countries.get(city.name),
             "latitude": city.latitude,
             "longitude": city.longitude,
             "timezone_name": city.timezone_name,

@@ -5,6 +5,8 @@ Run with: uvicorn api.main:app --host 0.0.0.0 --port 8000
 from __future__ import annotations
 
 import hmac
+import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 import sqlite3
 from contextlib import asynccontextmanager, closing, contextmanager
@@ -16,6 +18,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from earth.weather.comfort import build_comfort_scenario
 from earth.weather.ingestion import ForecastIngestor
 from earth.weather.models import GeoLocation
 from earth.weather.providers import OpenMeteoClient
@@ -246,6 +249,153 @@ def ingest(request: IngestRequest) -> dict[str, Any]:
             for item in report.locations
         ],
     }
+
+
+
+def _global_city_catalog() -> list[GeoLocation]:
+    catalog_path = Path(__file__).resolve().parents[1] / "config" / "global_major_cities.json"
+    try:
+        payload = json.loads(catalog_path.read_text(encoding="utf-8"))
+        return [
+            GeoLocation(
+                name=item["name"],
+                latitude=item["latitude"],
+                longitude=item["longitude"],
+                timezone_name=item.get("timezone_name"),
+            )
+            for item in payload
+        ]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=500, detail=f"Unable to load global city catalog: {exc}") from exc
+
+
+def _latest_city_forecasts() -> dict[tuple[str, float, float], dict[str, Any]]:
+    now = (datetime.now(timezone.utc) - timedelta(hours=6)).isoformat()
+    with _connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT location_name, latitude, longitude, timezone_name, valid_at,
+                   issued_at, source, temperature_c, precipitation_mm,
+                   precipitation_probability_pct, relative_humidity_pct,
+                   wind_speed_kmh, surface_pressure_hpa
+            FROM weather_forecasts
+            WHERE valid_at >= ?
+            ORDER BY location_name, latitude, longitude, valid_at ASC, issued_at DESC
+            """,
+            (now,),
+        ).fetchall()
+    latest: dict[tuple[str, float, float], dict[str, Any]] = {}
+    for row in rows:
+        key = (row["location_name"], row["latitude"], row["longitude"])
+        latest.setdefault(key, _dict(row))
+    return latest
+
+
+@app.get("/api/v1/global-cities", tags=["global weather"])
+def global_cities() -> dict[str, Any]:
+    """Return the curated city catalog and its latest stored forecast snapshots."""
+    catalog = _global_city_catalog()
+    catalog_path = Path(__file__).resolve().parents[1] / "config" / "global_major_cities.json"
+    catalog_rows = json.loads(catalog_path.read_text(encoding="utf-8"))
+    countries = {item["name"]: item.get("country") for item in catalog_rows}
+    latest = _latest_city_forecasts()
+    items = []
+    for city in catalog:
+        record = latest.get((city.name, city.latitude, city.longitude))
+        items.append({
+            "city": city.name,
+            "country": countries.get(city.name),
+            "latitude": city.latitude,
+            "longitude": city.longitude,
+            "timezone_name": city.timezone_name,
+            "data_status": "forecast_available" if record else "awaiting_ingestion",
+            "weather_data_type": "provider_forecast_not_station_observation" if record else None,
+            "weather": record,
+            "comfort_scenario": build_comfort_scenario(record) if record else None,
+        })
+    return {
+        "catalog_size": len(items),
+        "cities_with_forecasts": sum(item["weather"] is not None for item in items),
+        "cities_awaiting_ingestion": sum(item["weather"] is None for item in items),
+        "data_source": "Open-Meteo forecast model output; not station observations",
+        "generated_at": datetime.now(timezone.utc),
+        "comfort_scenario_notice": (
+            "Counterfactual adaptation target for planning only. It does not alter "
+            "weather or predict a physically engineered outcome."
+        ),
+        "cities": items,
+    }
+
+
+@app.get("/api/v1/comfort-scenarios", tags=["global weather"])
+def comfort_scenarios() -> dict[str, Any]:
+    """Return side-by-side current provider forecast snapshots and planning targets."""
+    return global_cities()
+
+
+@app.post(
+    "/api/v1/ingest/major-cities",
+    dependencies=[Depends(_authorized)],
+    tags=["operations"],
+)
+def ingest_major_cities(
+    forecast_days: int = Query(default=3, ge=1, le=16),
+) -> dict[str, Any]:
+    """Ingest forecast snapshots for the curated global major-city catalog."""
+    started_at = datetime.now(timezone.utc)
+    catalog = _global_city_catalog()
+    provider = OpenMeteoClient()
+    results: dict[str, dict[str, Any]] = {}
+    # Bound concurrent provider requests; writes remain serialized through SQLite.
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        futures = {
+            executor.submit(provider.fetch_hourly_forecast, city, forecast_days): city
+            for city in catalog
+        }
+        fetched: dict[str, list[Any]] = {}
+        for future in as_completed(futures):
+            city = futures[future]
+            try:
+                fetched[city.name] = future.result()
+            except Exception as exc:
+                results[city.name] = {
+                    "name": city.name, "fetched": 0, "persisted": 0, "error": str(exc)
+                }
+
+    persisted_total = 0
+    fetched_total = 0
+    with WeatherStore(database_path()) as store:
+        for city in catalog:
+            forecasts = fetched.get(city.name)
+            if forecasts is None:
+                continue
+            fetched_total += len(forecasts)
+            try:
+                persisted = store.save_forecasts(forecasts)
+                persisted_total += persisted
+                results[city.name] = {
+                    "name": city.name, "fetched": len(forecasts),
+                    "persisted": persisted, "error": None
+                }
+            except Exception as exc:
+                results[city.name] = {
+                    "name": city.name, "fetched": len(forecasts),
+                    "persisted": 0, "error": str(exc)
+                }
+    location_results = [results[city.name] for city in catalog]
+    return {
+        "source": "open-meteo",
+        "catalog_size": len(catalog),
+        "started_at": started_at,
+        "completed_at": datetime.now(timezone.utc),
+        "fetched_total": fetched_total,
+        "persisted_total": persisted_total,
+        "failed_locations": [item["name"] for item in location_results if item["error"]],
+        "locations": location_results,
+    }
+
+
+
 
 
 @app.get("/", include_in_schema=False)

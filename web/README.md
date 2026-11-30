@@ -37,3 +37,27 @@ Set `EARTH_CORS_ORIGINS` on the API to the exact frontend origin(s).
 
 The frontend does not fabricate weather readings. When no forecast has been ingested,
 it shows the configured starter geography and an explicit empty-data state.
+
+
+## Global comfort scenarios
+
+The **Global comfort scenarios** view compares the latest stored forecast for each
+city in `config/global_major_cities.json` with a counterfactual planning envelope
+and adaptation recommendations. The starter catalog spans major cities in
+Africa, Europe, the Americas, Asia and Oceania.
+
+The forecast feed is model output, not a verified weather-station observation.
+Cities without recent data remain marked as awaiting ingestion. The target
+scenario is not a physical weather-control output; rainfall and regional wind
+are not assumed to be controllable.
+
+To ingest the global catalog, configure `EARTH_INGEST_TOKEN` in the API
+environment and call the secured endpoint:
+
+```powershell
+$headers = @{ "X-Earth-Ingest-Token" = $env:EARTH_INGEST_TOKEN }
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/ingest/major-cities?forecast_days=3" -Headers $headers
+```
+
+Then refresh the Global comfort scenarios view. API response and scenario
+semantics are described in `../docs/GLOBAL_COMFORT_SCENARIOS.md`.

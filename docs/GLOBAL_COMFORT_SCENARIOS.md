@@ -34,7 +34,10 @@ does not change regional atmospheric circulation.
 
 ## API
 
-- `GET /api/v1/global-cities`: all catalog cities with latest stored forecast snapshot.
+- `GET /api/v1/global-cities`: all catalog cities with their current forecast
+  snapshot. The snapshot is the latest valid hour at or before the current UTC
+  time, falling back to the nearest upcoming hour. Forecast points older than
+  six hours are treated as unavailable rather than presented as current.
 - `GET /api/v1/comfort-scenarios`: side-by-side forecast and target scenario.
 - `POST /api/v1/ingest/major-cities`: secured batch ingestion for the catalog.
 

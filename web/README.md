@@ -41,10 +41,11 @@ it shows the configured starter geography and an explicit empty-data state.
 
 ## Global comfort scenarios
 
-The **Global comfort scenarios** view compares the latest stored forecast for each
+The **Global comfort scenarios** view compares the current stored forecast for each
 city in `config/global_major_cities.json` with a counterfactual planning envelope
-and adaptation recommendations. The starter catalog spans major cities in
-Africa, Europe, the Americas, Asia and Oceania.
+and adaptation recommendations. The current snapshot is the latest valid hour at or
+before the present UTC time, falling back to the nearest upcoming hour. The starter
+catalog spans major cities in Africa, Europe, the Americas, Asia and Oceania.
 
 The forecast feed is model output, not a verified weather-station observation.
 Cities without recent data remain marked as awaiting ingestion. The target

@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import hmac
 import json
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import asynccontextmanager, closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -22,6 +22,7 @@ from earth.weather.comfort import build_comfort_scenario
 from earth.weather.ingestion import ForecastIngestor
 from earth.weather.models import GeoLocation
 from earth.weather.providers import OpenMeteoClient
+from earth.weather.snapshots import select_current_snapshots
 from earth.weather.storage import WeatherStore
 
 
@@ -270,7 +271,8 @@ def _global_city_catalog() -> list[GeoLocation]:
 
 
 def _latest_city_forecasts() -> dict[tuple[str, float, float], dict[str, Any]]:
-    now = (datetime.now(timezone.utc) - timedelta(hours=6)).isoformat()
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(hours=6)).isoformat()
     with _connection() as connection:
         rows = connection.execute(
             """
@@ -282,18 +284,14 @@ def _latest_city_forecasts() -> dict[tuple[str, float, float], dict[str, Any]]:
             WHERE valid_at >= ?
             ORDER BY location_name, latitude, longitude, valid_at ASC, issued_at DESC
             """,
-            (now,),
+            (cutoff,),
         ).fetchall()
-    latest: dict[tuple[str, float, float], dict[str, Any]] = {}
-    for row in rows:
-        key = (row["location_name"], row["latitude"], row["longitude"])
-        latest.setdefault(key, _dict(row))
-    return latest
+    return select_current_snapshots((_dict(row) for row in rows), now)
 
 
 @app.get("/api/v1/global-cities", tags=["global weather"])
 def global_cities() -> dict[str, Any]:
-    """Return the curated city catalog and its latest stored forecast snapshots."""
+    """Return the curated city catalog and its current stored forecast snapshots."""
     catalog = _global_city_catalog()
     catalog_path = Path(__file__).resolve().parents[1] / "config" / "global_major_cities.json"
     catalog_rows = json.loads(catalog_path.read_text(encoding="utf-8"))
